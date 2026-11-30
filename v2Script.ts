@@ -42,7 +42,7 @@ import {
   volumePercentToElementVolume,
   getAudioDebugState,
 } from './services/audio.js';
-import type { AudioDebugState } from './services/audio.js';
+import type { AudioDebugState, SongLoadDiagnostics } from './services/audio.js';
 import { formatDuration, countLast30Days } from './utils/formatters.js';
 import {
   getSelectedMarkerRange,
@@ -763,11 +763,22 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
   let currentUserSignedIn = false;
   let currentUserEmail = '';
 
+  // Diagnostics of the source currently set on the player, captured by
+  // loadSong() at load time and attached to MediaError reports. Updated only
+  // on success: a failed load leaves the previous source in place, so the
+  // stored values keep describing what the media element actually points at.
+  let currentSourceDiagnostics: SongLoadDiagnostics = {
+    bytes: 0,
+    mimeCategory: 0,
+    mimeRepaired: 0,
+  };
+
   // Load a song from the cache and route it to the audio element or the video
   // element depending on whether the cached file is a video.
   const loadSongIntoPlayer = async (songKey: string) => {
     const result = await loadSong(songKey);
     if (!result) return;
+    currentSourceDiagnostics = result.diagnostics;
     // Recover album art from the cached file's ID3 tags — no-op when the art
     // is already present or the nDB entry does not exist yet.
     void extractAlbumArt(songKey);
@@ -1988,10 +1999,12 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
       playbackStart: markerSlider ? Number(markerSlider.getPlaybackStart()) : 0,
       playbackStop: markerSlider ? Number(markerSlider.getPlaybackStop()) : 0,
       loopTimesLeft: Number(loopTimesLeft),
-      fileSize: 0,
+      fileSize: currentSourceDiagnostics.bytes,
       readyState: Number(getActiveMedia().readyState),
       networkState: Number(getActiveMedia().networkState),
       errorCode,
+      sourceMimeCategory: currentSourceDiagnostics.mimeCategory,
+      sourceMimeRepaired: currentSourceDiagnostics.mimeRepaired,
     });
 
   // Numeric-only snapshot of a detected decoder skip (same no-PII rules as
@@ -3973,6 +3986,15 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
     setUrlToSong(undefined, null); // Clear hash — we chose not to sync with server
   };
 
+  // The song-list overlay stays open across a hash change on its own.
+  // Close it once a server download is actually underway, and also when
+  // Download re-selects a song that is already on the device.
+  const closeSongList = () => {
+    if (songList) {
+      songList.visible = false;
+    }
+  };
+
   // -------- Main hash download handler --------
   const handleHashDownload = async (hash: string) => {
     const { parseHash, downloadSongFromHash } = await import('./utils/hash-download.js');
@@ -3986,11 +4008,14 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
     const existingSongData = nDB.get(fileName);
 
     if (!existingSongData) {
-      // New song — download it with progress notification
+      // New song — download it with progress notification.
+      // onStarted fires after metadata/markers are in and the audio fetch
+      // begins; a failed metadata fetch never closes the list.
       const { showDownloadProgress, showToast } = await import('./utils/notification.js');
       const progress = showDownloadProgress(fileName);
       const downloadedFileName = await downloadSongFromHash(hash, {
         onProgress: (loaded, total) => progress.update(Math.round((loaded / total) * 100)),
+        onStarted: closeSongList,
       });
       progress.done();
       if (!downloadedFileName) return;
@@ -4006,7 +4031,8 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
     // Song exists locally — check if it's from the same server
     const localServerId = existingSongData.serverId;
     if (localServerId != null && String(localServerId) === String(hashServerId)) {
-      // Same serverId — just select the song (no dialog needed)
+      // Same serverId — select the song and leave the list (no dialog).
+      closeSongList();
       await selectSongFromHash(fileName);
       const existingGroupSongAddedEvent = createGroupSongAddedEvent(fileName);
       if (existingGroupSongAddedEvent) document.dispatchEvent(existingGroupSongAddedEvent);

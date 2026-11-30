@@ -10,7 +10,7 @@
 //   - clampSeekTime(requested, duration, seekableEnd): number
 //   - isDiscontinuity(prevTime, currTime, threshold = 2): boolean
 //   - shouldTreatEndedAsGap(currentTime, duration, threshold = 2): boolean
-//   - buildPlaybackErrorContext(input: object with the 10 numeric/code fields
+//   - buildPlaybackErrorContext(input: object with the 12 numeric/code fields
 //     below): object with ONLY those fields; time fields rounded to 0.1s.
 //   - isBenignPlayError(error: unknown): boolean
 //
@@ -140,6 +140,8 @@ const ALLOWED_CONTEXT_KEYS = [
   'readyState',
   'networkState',
   'errorCode',
+  'sourceMimeCategory',
+  'sourceMimeRepaired',
 ].sort();
 
 describe('buildPlaybackErrorContext — numeric-only, PII-free', () => {
@@ -155,9 +157,14 @@ describe('buildPlaybackErrorContext — numeric-only, PII-free', () => {
       readyState: 4,
       networkState: 1,
       errorCode: 3,
+      sourceMimeCategory: 3,
+      sourceMimeRepaired: 1,
     });
 
     expect(Object.keys(context).sort()).toEqual(ALLOWED_CONTEXT_KEYS);
+    expect(context.fileSize).toBe(2_000_000);
+    expect(context.sourceMimeCategory).toBe(3);
+    expect(context.sourceMimeRepaired).toBe(1);
   });
 
   it('rounds time fields to 0.1s', () => {
@@ -172,6 +179,8 @@ describe('buildPlaybackErrorContext — numeric-only, PII-free', () => {
       readyState: 4,
       networkState: 1,
       errorCode: 0,
+      sourceMimeCategory: 1,
+      sourceMimeRepaired: 0,
     });
 
     expect(context.duration).toBe(131.7);
@@ -191,6 +200,8 @@ describe('buildPlaybackErrorContext — numeric-only, PII-free', () => {
       readyState: 4,
       networkState: 1,
       errorCode: 3,
+      sourceMimeCategory: 1,
+      sourceMimeRepaired: 0,
       songKey: 'secret-song-key.mp3',
       markerName: 'Secret Marker',
       markerInfo: 'secret info',

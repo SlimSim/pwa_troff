@@ -67,6 +67,11 @@ export async function downloadSongFromHash(
   callbacks?: {
     /** Called with (loadedBytes, totalBytes) during audio download. */
     onProgress?: (loaded: number, total: number) => void;
+    /** Called once the server metadata (markers/history) is fetched and
+     *  validated and the audio download is about to start — the earliest
+     *  point where the caller can tell that a download really is happening,
+     *  e.g. to close the song list. Not called when the fetch fails. */
+    onStarted?: () => void;
   }
 ): Promise<string | null> {
   const parsed = parseHash(hash);
@@ -154,6 +159,9 @@ export async function downloadSongFromHash(
       time: normalizeMarkerTime(marker.time, maxTime),
     }));
   }
+
+  // Metadata and markers are in — the audio download starts here.
+  callbacks?.onStarted?.();
 
   // Download the audio file and save marker data in parallel
   try {

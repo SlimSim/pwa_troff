@@ -14,6 +14,8 @@ export interface PlaybackErrorContextInput {
   readyState: number;
   networkState: number;
   errorCode: number;
+  sourceMimeCategory: number;
+  sourceMimeRepaired: number;
 }
 
 export type PlaybackErrorContext = PlaybackErrorContextInput;
@@ -79,6 +81,8 @@ export function buildPlaybackErrorContext(
     readyState: safeCount(input.readyState),
     networkState: safeCount(input.networkState),
     errorCode: safeCount(input.errorCode),
+    sourceMimeCategory: safeCount(input.sourceMimeCategory),
+    sourceMimeRepaired: safeCount(input.sourceMimeRepaired),
   };
 }
 

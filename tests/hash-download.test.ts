@@ -72,7 +72,13 @@ describe('parseHash', () => {
 // --------------- downloadSongFromHash tests (mocked dependencies) ---------------
 
 describe('downloadSongFromHash', () => {
-  let downloadSongFromHash: (hash: string) => Promise<string | null>;
+  let downloadSongFromHash: (
+    hash: string,
+    callbacks?: {
+      onProgress?: (loaded: number, total: number) => void;
+      onStarted?: () => void;
+    }
+  ) => Promise<string | null>;
   let mockNdbGet: ReturnType<typeof vi.fn>;
   let mockNdbSet: ReturnType<typeof vi.fn>;
   let mockGetDoc: ReturnType<typeof vi.fn>;
@@ -953,6 +959,107 @@ describe('downloadSongFromHash', () => {
       // Should not have cached anything
       expect(cacheStore.has('returns-null.mp3')).toBe(false);
       vi.useRealTimers();
+    });
+  });
+
+  describe('onStarted', () => {
+    function songRecord(fileName: string, id: number) {
+      return {
+        fileName,
+        fileUrl: `https://example.com/${fileName}`,
+        fileSize: 0,
+        fileType: 'audio/mpeg',
+        id,
+        markerJsonString: '{"markers":[],"fileData":{}}',
+        troffDataPublic: true,
+        troffDataUploadedMillis: Date.now(),
+      };
+    }
+
+    it('fires once after metadata is validated, before the audio response arrives', async () => {
+      setupDownloadToFetchPoint(30, 'https://example.com/started.mp3', 'started.mp3');
+
+      let releaseDoc!: (snapshot: { exists: () => boolean; data: () => unknown }) => void;
+      mockGetDoc.mockReturnValue(
+        new Promise((resolve) => {
+          releaseDoc = resolve;
+        })
+      );
+
+      let releaseFetch!: (response: Response) => void;
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mockReturnValue(
+        new Promise((resolve) => {
+          releaseFetch = resolve;
+        })
+      );
+
+      const onStarted = vi.fn();
+      const pending = downloadSongFromHash('#30&started.mp3', { onStarted });
+
+      await Promise.resolve();
+      expect(onStarted, 'must wait for the Firestore metadata').not.toHaveBeenCalled();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+
+      releaseDoc({
+        exists: () => true,
+        data: () => songRecord('started.mp3', 30),
+      });
+
+      await vi.waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+
+      releaseFetch(new Response('audio data', { status: 200 }));
+      await expect(pending).resolves.toBe('started.mp3');
+      expect(onStarted).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not fire when the Firestore document is missing', async () => {
+      mockNdbGet.mockReturnValue(null);
+      mockGetDoc.mockResolvedValue({ exists: () => false });
+      const onStarted = vi.fn();
+
+      const result = await downloadSongFromHash('#31&missing.mp3', { onStarted });
+
+      expect(result).toBeNull();
+      expect(onStarted).not.toHaveBeenCalled();
+    });
+
+    it('does not fire when the filename does not match the server record', async () => {
+      mockNdbGet.mockReturnValue(null);
+      mockGetDoc.mockResolvedValue({
+        exists: () => true,
+        data: () => songRecord('other.mp3', 32),
+      });
+      const onStarted = vi.fn();
+
+      const result = await downloadSongFromHash('#32&wanted.mp3', { onStarted });
+
+      expect(result).toBeNull();
+      expect(onStarted).not.toHaveBeenCalled();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    });
+
+    it('does not fire when the song is already stored locally', async () => {
+      mockNdbGet.mockImplementation((key: string) =>
+        key === 'local.mp3' ? { fileData: { title: 'Local' } } : null
+      );
+      const onStarted = vi.fn();
+
+      const result = await downloadSongFromHash('#33&local.mp3', { onStarted });
+
+      expect(result).toBe('local.mp3');
+      expect(onStarted).not.toHaveBeenCalled();
+      expect(mockGetDoc).not.toHaveBeenCalled();
+    });
+
+    it('does not fire when the metadata fetch throws', async () => {
+      mockNdbGet.mockReturnValue(null);
+      mockGetDoc.mockRejectedValue(new Error('Network error'));
+      const onStarted = vi.fn();
+
+      const result = await downloadSongFromHash('#34&broken.mp3', { onStarted });
+
+      expect(result).toBeNull();
+      expect(onStarted).not.toHaveBeenCalled();
     });
   });
 });
