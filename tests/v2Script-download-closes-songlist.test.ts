@@ -47,7 +47,7 @@ describe('v2Script: hash download closes the song list', () => {
     header.id = 'header';
     document.body.appendChild(header);
 
-    const songList = document.createElement('div') as SongListStub;
+    const songList = document.createElement('div') as unknown as SongListStub;
     songList.id = 'songList';
     songList.visible = true;
     document.body.appendChild(songList);
