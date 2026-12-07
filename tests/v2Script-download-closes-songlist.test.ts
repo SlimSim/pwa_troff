@@ -414,6 +414,27 @@ describe('v2Script: hash download closes the song list', () => {
     expect(songList.searchQuery, 'selecting the song also clears the search').toBe('');
   }, 30000);
 
+  it('closes the song list when the same download hash is activated again', async () => {
+    const songList = createRequiredDom();
+    nDBStore[SONG_KEY] = { serverId: 123, markers: [] };
+    mockModules();
+
+    await bootV2Script();
+    window.location.hash = `#123&${SONG_KEY}`;
+    await flush(50);
+    expect(songList.visible).toBe(false);
+
+    // The user opens the list, searches, and clicks Download on this same
+    // version. The hash does not change, so the button replays hashchange.
+    songList.visible = true;
+    songList.searchQuery = 'tan';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await flush(50);
+
+    expect(songList.visible).toBe(false);
+    expect(songList.searchQuery, 'selecting the song also clears the search').toBe('');
+  }, 30000);
+
   it('leaves the song list open when the existing song needs the import dialog', async () => {
     const songList = createRequiredDom();
     nDBStore[SONG_KEY] = { serverId: 999, markers: [] };

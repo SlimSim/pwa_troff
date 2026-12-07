@@ -342,6 +342,82 @@ describe('t-server-song-list', () => {
     expect(cards[1].querySelector('.version-nr-markers')?.textContent).toContain('5');
   });
 
+  it('clicking Download for the version already in the URL replays hashchange so the header can close', async () => {
+    await element.updateComplete;
+    const chevron = shadowOf(element).querySelector(
+      '.server-song-row t-icon[name^="chevron"]'
+    ) as HTMLElement;
+    chevron.click();
+    await element.updateComplete;
+
+    window.location.hash = '#11&minor-swing.mp3';
+    let hashChanges = 0;
+    const onHashChange = () => {
+      hashChanges += 1;
+    };
+    window.addEventListener('hashchange', onHashChange);
+    try {
+      const download = shadowOf(element).querySelector('t-butt.download-version') as HTMLElement;
+      download.click();
+      expect(hashChanges).toBe(1);
+      expect(window.location.hash).toBe('#11&minor-swing.mp3');
+    } finally {
+      window.removeEventListener('hashchange', onHashChange);
+      window.location.hash = '';
+    }
+  });
+
+  it('clicking Download for a different version does not replay hashchange', async () => {
+    await element.updateComplete;
+    const chevron = shadowOf(element).querySelector(
+      '.server-song-row t-icon[name^="chevron"]'
+    ) as HTMLElement;
+    chevron.click();
+    await element.updateComplete;
+
+    window.location.hash = '#99&other.mp3';
+    let hashChanges = 0;
+    const onHashChange = () => {
+      hashChanges += 1;
+    };
+    window.addEventListener('hashchange', onHashChange);
+    try {
+      const download = shadowOf(element).querySelector('t-butt.download-version') as HTMLElement;
+      download.click();
+      expect(hashChanges).toBe(0);
+      expect(window.location.hash).toBe('#99&other.mp3');
+    } finally {
+      window.removeEventListener('hashchange', onHashChange);
+      window.location.hash = '';
+    }
+  });
+
+  it('ctrl-clicking Download for the current version does not replay hashchange', async () => {
+    await element.updateComplete;
+    const chevron = shadowOf(element).querySelector(
+      '.server-song-row t-icon[name^="chevron"]'
+    ) as HTMLElement;
+    chevron.click();
+    await element.updateComplete;
+
+    window.location.hash = '#11&minor-swing.mp3';
+    let hashChanges = 0;
+    const onHashChange = () => {
+      hashChanges += 1;
+    };
+    window.addEventListener('hashchange', onHashChange);
+    try {
+      const download = shadowOf(element).querySelector('t-butt.download-version') as HTMLElement;
+      download.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+      );
+      expect(hashChanges).toBe(0);
+    } finally {
+      window.removeEventListener('hashchange', onHashChange);
+      window.location.hash = '';
+    }
+  });
+
   it('the "more about version" control dispatches version-info-requested with the troffDataId', async () => {
     await element.updateComplete;
 
@@ -990,6 +1066,25 @@ describe('t-version-info-dialog', () => {
     const download = footer!.querySelector('.version-info-download');
     expect(download).toBeTruthy();
     expect(allHrefs(footer!).join(' ')).toContain('#42&tango-a.mp3');
+  });
+
+  it('clicking Download for the version already in the URL replays hashchange', async () => {
+    await dialog.updateComplete;
+    window.location.hash = '#42&tango-a.mp3';
+    let hashChanges = 0;
+    const onHashChange = () => {
+      hashChanges += 1;
+    };
+    window.addEventListener('hashchange', onHashChange);
+    try {
+      const download = dialog.shadowRoot!.querySelector('.version-info-download') as HTMLElement;
+      download.click();
+      expect(hashChanges).toBe(1);
+      expect(window.location.hash).toBe('#42&tango-a.mp3');
+    } finally {
+      window.removeEventListener('hashchange', onHashChange);
+      window.location.hash = '';
+    }
   });
 
   it('clicking the cancel control dispatches dialog-cancelled (bubbles, composed) and closes the overlay', async () => {

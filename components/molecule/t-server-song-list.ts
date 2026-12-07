@@ -5,6 +5,7 @@ import '../atom/t-icon.js';
 import '../atom/t-loading.js';
 import './t-version-info-dialog.js';
 import { fetchServerTroffDataResult } from '../../utils/hash-download.js';
+import { replayHashChangeIfUnchanged } from '../../utils/replay-hash-change.js';
 import { safeDecodeURIComponent } from '../../utils/utils.js';
 import log from '../../utils/log.js';
 import { getCachedVersionInfo, type ServerSongTab } from '../../utils/server-song-list.js';
@@ -204,7 +205,8 @@ export class ServerSongList extends LitElement {
           <t-butt
             class="download-version"
             href="#${version.troffDataId}&${song.fileNameUri}"
-            @click=${(event: Event) => event.stopPropagation()}
+            @click=${(event: Event) =>
+              this._handleDownloadClick(event, `#${version.troffDataId}&${song.fileNameUri}`)}
           >
             <t-icon name="download-song"></t-icon>
             <span>Download</span>
@@ -219,6 +221,15 @@ export class ServerSongList extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  /**
+   * Keep the row from collapsing, and re-select this version when its link
+   * is already the address-bar hash (that click does not fire hashchange).
+   */
+  private _handleDownloadClick(event: Event, href: string) {
+    event.stopPropagation();
+    replayHashChangeIfUnchanged(href, event);
   }
 
   private _toggleExpanded(fileNameUri: string) {

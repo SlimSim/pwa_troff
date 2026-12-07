@@ -52,6 +52,7 @@ import '../atom/t-dropdown-button.js';
 import '../organisms/t-marker-slider.js';
 import type { TroffDataIdObject, TroffMarker } from '../../types/troff.d.js';
 import { getMarkerFillColor } from '../../utils/troff-settings.js';
+import { replayHashChangeIfUnchanged } from '../../utils/replay-hash-change.js';
 import { safeDecodeURIComponent } from '../../utils/utils.js';
 
 @customElement('t-version-info-dialog')
@@ -297,6 +298,11 @@ export class VersionInfoDialog extends LitElement {
     }
   }
 
+  /** Same-hash download links do not fire hashchange; replay it so the header closes. */
+  private _handleDownloadClick(event: Event) {
+    replayHashChangeIfUnchanged(`#${this.troffDataId}&${this.fileNameUri}`, event);
+  }
+
   private _cancel() {
     this.open = false;
     this.dispatchEvent(
@@ -372,7 +378,11 @@ export class VersionInfoDialog extends LitElement {
             <t-butt class="prev-version" .disabled=${!this._canGoPrev()} @click=${this._goPrev}
               >${prev ? html`<span>Previous<br /><t-icon slim name="marker"></t-icon> ${prev.nrMarkers}</span>` : 'Previous'}</t-butt
             >
-            <t-butt class="version-info-download" href="#${this.troffDataId}&${this.fileNameUri}">
+            <t-butt
+              class="version-info-download"
+              href="#${this.troffDataId}&${this.fileNameUri}"
+              @click=${this._handleDownloadClick}
+            >
               <t-icon name="download-song"></t-icon>
               <span>Download</span>
             </t-butt>
