@@ -17,11 +17,18 @@ vi.mock('../services/firebaseClient.js', () => ({
  * (metadata in, audio fetch starting), and also when Download re-selects a
  * song that is already on the device. A failed metadata fetch must leave the
  * list open.
+ *
+ * When the song is already local under a different server, v2Script opens the
+ * import dialog instead: the list must stay open while that dialog is up, and
+ * close once the user picks import / merge / keep (i.e. once the marker work
+ * is done — "keep" applies nothing but still leaves the list).
  */
 
 interface SongListStub extends HTMLElement {
   visible: boolean;
+  searchQuery: string;
   reloadSongs?: () => Promise<void>;
+  clearSearchOnSelect?: () => void;
 }
 
 interface DownloadCallbacks {
@@ -29,11 +36,32 @@ interface DownloadCallbacks {
   onProgress?: (loaded: number, total: number) => void;
 }
 
+interface ServerPayload {
+  markers: Array<{ id: string; time: number }>;
+  states: string[];
+  info: string;
+  serverId: number;
+  fileUrl: string;
+  duration: number;
+}
+
+type FetchResult =
+  | { ok: true; data: ServerPayload }
+  | { ok: false; message: string; useAlert: boolean };
+
 const SONG_KEY = 'track.mp3';
 
 describe('v2Script: hash download closes the song list', () => {
   const nDBStore: Record<string, unknown> = {};
   let downloadSongFromHashMock: ReturnType<typeof vi.fn>;
+  let fetchServerTroffDataResultMock: ReturnType<typeof vi.fn>;
+  /** Song state captured at the exact moment songList.visible flips to false —
+   *  proves the marker work finished BEFORE the list closed. */
+  let closeSnapshots: Array<{ serverId?: number; markerCount: number }> = [];
+  /** Stands in for t-media-parent.clearSearchOnSelect (the real one is
+   *  covered in tests/settings-clear-search-on-select.test.ts); here we only
+   *  assert that v2Script calls it for every server-link selection. */
+  let clearSearchOnSelectSpy: ReturnType<typeof vi.fn>;
   let trackedListeners: Array<{
     target: EventTarget;
     type: string;
@@ -49,7 +77,31 @@ describe('v2Script: hash download closes the song list', () => {
 
     const songList = document.createElement('div') as unknown as SongListStub;
     songList.id = 'songList';
-    songList.visible = true;
+    closeSnapshots = [];
+    // Stand-in for t-media-parent.clearSearchOnSelect: the real one (and the
+    // Advanced Settings toggle it honours) is covered in
+    // tests/settings-clear-search-on-select.test.ts — here we only assert that
+    // v2Script invokes it, and simulate its effect on the search box.
+    songList.searchQuery = 'tan';
+    clearSearchOnSelectSpy = vi.fn(() => {
+      songList.searchQuery = '';
+    });
+    songList.clearSearchOnSelect = clearSearchOnSelectSpy;
+    let visible = true;
+    Object.defineProperty(songList, 'visible', {
+      configurable: true,
+      get: () => visible,
+      set: (value: boolean) => {
+        visible = value;
+        if (value === false) {
+          const song = nDBStore[SONG_KEY] as LocalSong | undefined;
+          closeSnapshots.push({
+            serverId: song?.serverId,
+            markerCount: song?.markers?.length ?? 0,
+          });
+        }
+      },
+    });
     document.body.appendChild(songList);
 
     const footer = document.createElement('div');
@@ -69,6 +121,19 @@ describe('v2Script: hash download closes the song list', () => {
 
   function mockModules() {
     downloadSongFromHashMock = vi.fn(async () => null);
+    // Quiet server-metadata fetch used by the import dialog prefetch.
+    fetchServerTroffDataResultMock = vi.fn(async (): Promise<FetchResult> => ({
+      ok: true,
+      data: {
+        markers: [{ id: 'srv1', time: 42 }],
+        // States are stored as JSON strings (see handleMergeMarkers).
+        states: [JSON.stringify({ currentMarker: 'srv1', currentStopMarker: 'srv1S' })],
+        info: 'server info',
+        serverId: 123,
+        fileUrl: 'https://example.com/track.mp3',
+        duration: 120,
+      },
+    }));
 
     vi.doMock('../utils/hash-download.js', async (importOriginal) => {
       const actual = await importOriginal<typeof import('../utils/hash-download.js')>();
@@ -78,6 +143,10 @@ describe('v2Script: hash download closes the song list', () => {
           hash: string,
           callbacks?: DownloadCallbacks
         ): Promise<string | null> => downloadSongFromHashMock(hash, callbacks),
+        fetchServerTroffDataResult: (
+          serverId: number | string,
+          fileName: string
+        ): Promise<FetchResult> => fetchServerTroffDataResultMock(serverId, fileName),
       };
     });
 
@@ -130,7 +199,11 @@ describe('v2Script: hash download closes the song list', () => {
 
     vi.doMock('../utils/notification.js', () => ({
       showToast: vi.fn(),
-      showLoading: vi.fn(),
+      showLoading: vi.fn(() => ({
+        update: vi.fn(),
+        done: vi.fn(),
+        fail: vi.fn(),
+      })),
       showDownloadProgress: vi.fn(() => ({
         update: vi.fn(),
         done: vi.fn(),
@@ -156,6 +229,53 @@ describe('v2Script: hash download closes the song list', () => {
       }
       await flush(10);
     }
+  }
+
+  interface LocalSong {
+    serverId?: number;
+    markers?: Array<{ id: string; time: number }>;
+    aStates?: string[];
+    info?: string;
+  }
+
+  const localSong = () => nDBStore[SONG_KEY] as LocalSong;
+
+  function getImportDialog(): HTMLElement | null {
+    return document.querySelector('t-import-dialog');
+  }
+
+  function chooseImportAction(action: 'import' | 'merge' | 'keep') {
+    const dialog = getImportDialog();
+    if (!dialog) {
+      throw new Error('t-import-dialog not found — import flow never opened');
+    }
+    dialog.dispatchEvent(
+      new CustomEvent('import-action-selected', {
+        detail: { action },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  /** Seed a local copy under a different serverId, boot, and open the import
+   *  dialog — the list must still be open when the dialog is up. */
+  async function openImportDialog(songList: SongListStub): Promise<void> {
+    nDBStore[SONG_KEY] = {
+      serverId: 999,
+      markers: [{ id: 'local1', time: 5 }],
+      aStates: [],
+      info: '',
+    };
+
+    await bootV2Script();
+    window.location.hash = `#123&${SONG_KEY}`;
+    await waitFor(() => getImportDialog() !== null);
+    await waitFor(() => fetchServerTroffDataResultMock.mock.calls.length > 0);
+    // Let the prefetch settle so the action applies without loading UI.
+    await flush(30);
+
+    expect(songList.visible, 'list stays open while the dialog is up').toBe(true);
   }
 
   beforeEach(() => {
@@ -251,9 +371,15 @@ describe('v2Script: hash download closes the song list', () => {
     await flush();
 
     expect(songList.visible, 'list closes once the audio download has started').toBe(false);
+    expect(songList.searchQuery, 'search survives until the song is actually selected').toBe('tan');
 
     releaseDownload(SONG_KEY);
     await flush();
+
+    // selectSongFromHash runs once the download finishes — that is when the
+    // search box clears (honouring the "Clear search on select" setting).
+    expect(songList.searchQuery, 'search cleared after the download completes').toBe('');
+    expect(clearSearchOnSelectSpy).toHaveBeenCalledTimes(1);
   }, 30000);
 
   it('leaves the song list open when the metadata fetch fails', async () => {
@@ -267,6 +393,7 @@ describe('v2Script: hash download closes the song list', () => {
     await flush();
 
     expect(songList.visible).toBe(true);
+    expect(songList.searchQuery, 'nothing selected, so the search stays').toBe('tan');
     const callbacks = downloadSongFromHashMock.mock.calls[0][1] as DownloadCallbacks;
     expect(callbacks.onStarted, 'the close hook must be passed through').toBeTypeOf('function');
   }, 30000);
@@ -284,6 +411,7 @@ describe('v2Script: hash download closes the song list', () => {
 
     expect(downloadSongFromHashMock, 'already-local song is not downloaded again').not.toHaveBeenCalled();
     expect(songList.visible).toBe(false);
+    expect(songList.searchQuery, 'selecting the song also clears the search').toBe('');
   }, 30000);
 
   it('leaves the song list open when the existing song needs the import dialog', async () => {
@@ -296,6 +424,80 @@ describe('v2Script: hash download closes the song list', () => {
     await flush(50);
 
     expect(songList.visible).toBe(true);
+    expect(songList.searchQuery, 'no choice yet, so the search stays').toBe('tan');
     expect(downloadSongFromHashMock).not.toHaveBeenCalled();
+  }, 30000);
+
+  it('closes the song list after the server markers are imported', async () => {
+    const songList = createRequiredDom();
+    mockModules();
+    await openImportDialog(songList);
+
+    chooseImportAction('import');
+    await waitFor(() => !songList.visible);
+
+    // The snapshot is taken the instant the list flips to closed.
+    expect(closeSnapshots[0], 'markers must already be applied when it closes').toEqual({
+      serverId: 123,
+      markerCount: 1,
+    });
+    expect(localSong().markers?.some((marker) => marker.time === 42)).toBe(true);
+    expect(songList.visible).toBe(false);
+    expect(songList.searchQuery, 'search cleared with the selection').toBe('');
+  }, 30000);
+
+  it('closes the song list after the server markers are merged', async () => {
+    const songList = createRequiredDom();
+    mockModules();
+    await openImportDialog(songList);
+
+    chooseImportAction('merge');
+    await waitFor(() => !songList.visible);
+
+    expect(closeSnapshots[0], 'both marker sets must be merged when it closes').toEqual({
+      serverId: undefined,
+      markerCount: 2,
+    });
+
+    const markerTimes = localSong().markers?.map((marker) => marker.time) ?? [];
+    expect(markerTimes).toEqual(expect.arrayContaining([5, 42]));
+    expect(songList.visible).toBe(false);
+    expect(songList.searchQuery, 'search cleared with the selection').toBe('');
+  }, 30000);
+
+  it('closes the song list when the user keeps the existing markers', async () => {
+    const songList = createRequiredDom();
+    mockModules();
+    await openImportDialog(songList);
+
+    chooseImportAction('keep');
+    await waitFor(() => !songList.visible);
+
+    expect(closeSnapshots[0], 'keep must not touch the local song').toEqual({
+      serverId: 999,
+      markerCount: 1,
+    });
+    expect(localSong().markers?.map((marker) => marker.id)).toEqual(['local1']);
+    expect(songList.visible).toBe(false);
+    expect(songList.searchQuery, 'search cleared even though nothing was applied').toBe('');
+  }, 30000);
+
+  it('leaves the song list open when the marker fetch fails', async () => {
+    const songList = createRequiredDom();
+    mockModules();
+    fetchServerTroffDataResultMock.mockResolvedValue({
+      ok: false,
+      message: 'Could not fetch the song data from the server due to a network error.',
+      useAlert: false,
+    });
+    await openImportDialog(songList);
+
+    chooseImportAction('import');
+    await flush(50);
+
+    expect(closeSnapshots, 'nothing completed, so the list never closed').toEqual([]);
+    expect(localSong().serverId, 'nothing was applied').toBe(999);
+    expect(songList.visible).toBe(true);
+    expect(songList.searchQuery, 'nothing selected, so the search stays').toBe('tan');
   }, 30000);
 });

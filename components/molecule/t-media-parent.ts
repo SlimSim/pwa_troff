@@ -543,7 +543,7 @@ export class MediaParent extends LitElement {
     this.addEventListener('media-selected', (e: any) => {
       this.currentSongKey = e.detail.songKey || '';
       this.visible = false; // close the song list when a song is selected
-      this._clearSearchOnSelect();
+      this.clearSearchOnSelect();
       this.requestUpdate(); // Force re-render to update active states
     });
 
@@ -1767,8 +1767,11 @@ export class MediaParent extends LitElement {
    * Clear the active search field(s) when a song is selected, unless the user
    * disabled "Clear search on select" in Advanced Settings. This covers both
    * the main list search and the detail-view track search (artist/genre/group).
+   *
+   * Called from the `media-selected` handler (local song clicks) and by
+   * v2Script after a server-link selection (download / import / merge / keep).
    */
-  private _clearSearchOnSelect() {
+  public clearSearchOnSelect() {
     if (nDB.get(TROFF_SETTING_CLEAR_SEARCH_ON_SELECT) === false) return;
     if (this.searchQuery) this.searchQuery = '';
     const listSelector = SUB_LIST_SELECTORS[this.currentFilter];

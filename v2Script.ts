@@ -3658,6 +3658,18 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
   });
 
   // -------- Helper: load/select a song (shared by hash download and dialog actions) --------
+
+  // The song-list overlay stays open across a hash change on its own — every
+  // path that lands on a song from a server link must leave it: a finished
+  // audio download, a finished marker import/merge, or "keep existing".
+  // A download that never starts (failed metadata, or a dialog the user has
+  // not answered yet) never gets here, so the list stays open there.
+  const closeSongList = () => {
+    if (songList) {
+      songList.visible = false;
+    }
+  };
+
   const selectSongFromHash = async (fileName: string) => {
     if (songList && typeof songList.reloadSongs === 'function') {
       await songList.reloadSongs();
@@ -3683,6 +3695,17 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
       if (typeof songList.requestUpdate === 'function') {
         songList.requestUpdate();
       }
+    }
+
+    // Song is selected (markers applied) — leave the list, so the next open
+    // is pre-positioned on this song (mirrors t-media-parent's media-selected).
+    closeSongList();
+
+    // …and clear the search box with it, unless the user turned off
+    // "Clear search on select" in Advanced Settings (same rule as clicking a
+    // local song, which goes through t-media-parent's media-selected handler).
+    if (typeof songList?.clearSearchOnSelect === 'function') {
+      songList.clearSearchOnSelect();
     }
   };
 
@@ -3986,15 +4009,6 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
     setUrlToSong(undefined, null); // Clear hash — we chose not to sync with server
   };
 
-  // The song-list overlay stays open across a hash change on its own.
-  // Close it once a server download is actually underway, and also when
-  // Download re-selects a song that is already on the device.
-  const closeSongList = () => {
-    if (songList) {
-      songList.visible = false;
-    }
-  };
-
   // -------- Main hash download handler --------
   const handleHashDownload = async (hash: string) => {
     const { parseHash, downloadSongFromHash } = await import('./utils/hash-download.js');
@@ -4031,8 +4045,8 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
     // Song exists locally — check if it's from the same server
     const localServerId = existingSongData.serverId;
     if (localServerId != null && String(localServerId) === String(hashServerId)) {
-      // Same serverId — select the song and leave the list (no dialog).
-      closeSongList();
+      // Same serverId — just select the song (no dialog needed);
+      // selectSongFromHash closes the list once the song is loaded.
       await selectSongFromHash(fileName);
       const existingGroupSongAddedEvent = createGroupSongAddedEvent(fileName);
       if (existingGroupSongAddedEvent) document.dispatchEvent(existingGroupSongAddedEvent);
