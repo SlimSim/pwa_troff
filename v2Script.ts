@@ -2379,7 +2379,11 @@ document.addEventListener('DOMContentLoaded', function handleV2Boot() {
     updateFooterWithCurrentSong();
     updateHeaderCountdownDisplay();
     if (markerSlider) {
-      updateMarkerSlider(markerSlider, false);
+      // Respect the "Go to marker on select" advanced setting: seek to the start
+      // of the (new) active playing region when it is on, otherwise leave the
+      // playhead where it is.
+      const goToMarker: boolean = nDB.get(TROFF_SETTING_ON_SELECT_MARKER_GO_TO_MARKER) ?? true;
+      updateMarkerSlider(markerSlider, goToMarker);
     }
   };
 
